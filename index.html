@@ -313,6 +313,38 @@ const workletSrc = `class Tap extends AudioWorkletProcessor{
     if(this.n===512){this.port.postMessage(this.b.slice());this.n=0;}}}return true;}
 }registerProcessor('tap',Tap);`;
 
+let tapKind = '', mediaEl = null, mediaUrl = null, mediaEnded = false, fileType = '';
+
+/* Capture tap with fallback: AudioWorklet -> ScriptProcessor */
+async function makeTap(){
+  const onBlock = d => { if (running && !paused) pushSamples(d); };
+  if (actx.audioWorklet && window.AudioWorkletNode){
+    try{
+      const url = URL.createObjectURL(new Blob([workletSrc],{type:'application/javascript'}));
+      try{ await actx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+      const n = new AudioWorkletNode(actx,'tap',{channelCount:1,channelCountMode:'explicit'});
+      n.port.onmessage = e => onBlock(e.data);
+      tapKind = 'AudioWorklet'; return n;
+    }catch(e){ console.warn('AudioWorklet failed, falling back to ScriptProcessor', e); }
+  }
+  if (!actx.createScriptProcessor) throw new Error('this browser has no supported audio capture API.');
+  const sp = actx.createScriptProcessor(2048,1,1);
+  sp.channelCount = 1; sp.channelCountMode = 'explicit';
+  sp.onaudioprocess = e => onBlock(e.inputBuffer.getChannelData(0));
+  const mute = actx.createGain(); mute.gain.value = 0;
+  sp.connect(mute); mute.connect(actx.destination);
+  tapKind = 'ScriptProcessor fallback'; return sp;
+}
+async function getMic(){
+  const raw = {echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+  try{ return await navigator.mediaDevices.getUserMedia({audio:raw}); }
+  catch(e){
+    if (e && (e.name==='OverconstrainedError' || e.name==='TypeError'))
+      return await navigator.mediaDevices.getUserMedia({audio:true});
+    throw e;
+  }
+}
+
 async function start(){
   try{
     if (mode==='file' && !fileBuf){ status('Choose an audio file first.'); return; }
@@ -323,30 +355,44 @@ async function start(){
     if (mode==='mic'){
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
         throw new Error('Microphone access needs a secure context (https or localhost).');
-      stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
-      const url = URL.createObjectURL(new Blob([workletSrc],{type:'application/javascript'}));
-      await actx.audioWorklet.addModule(url);
-      URL.revokeObjectURL(url);
+      stream = await getMic();
       srcNode = actx.createMediaStreamSource(stream);
-      node = new AudioWorkletNode(actx,'tap');
-      node.port.onmessage = e => { if (running && !paused) pushSamples(e.data); };
+      node = await makeTap();
       srcNode.connect(node);
-      status('Listening to microphone at '+sr+' Hz');
+      status('Listening to microphone at '+sr+' Hz ('+tapKind+')');
     } else {
       status('Decoding '+fileName+'\u2026');
-      const ab = await new Promise((res,rej)=>{
-        const p = actx.decodeAudioData(fileBuf.slice(0), res, rej);
-        if (p && p.catch) p.catch(rej);
-      }).catch(()=>{ throw new Error('this browser could not decode "'+fileName+'". Try WAV, MP3 or OGG.'); });
+      let ab = null;
+      try{
+        ab = await new Promise((res,rej)=>{
+          const p = actx.decodeAudioData(fileBuf.slice(0), res, rej);
+          if (p && p.catch) p.catch(rej);
+        });
+      }catch(e){ ab = null; }
       if (actx.state !== 'running') await actx.resume();
-      const ch = ab.numberOfChannels; fileData = new Float32Array(ab.length);
-      for (let c=0;c<ch;c++){ const d=ab.getChannelData(c); for (let i=0;i<ab.length;i++) fileData[i]+=d[i]/ch; }
-      filePos = 0;
-      srcNode = actx.createBufferSource(); srcNode.buffer = ab;
       outGain = actx.createGain(); outGain.gain.value = $('speakers').checked ? 1 : 0;
-      srcNode.connect(outGain); outGain.connect(actx.destination);
-      t0 = actx.currentTime + 0.1; srcNode.start(t0);
-      status('Playing '+fileName+' ('+sr+' Hz, mono downmix)');
+      if (ab){
+        const ch = ab.numberOfChannels; fileData = new Float32Array(ab.length);
+        for (let c=0;c<ch;c++){ const d=ab.getChannelData(c); for (let i=0;i<ab.length;i++) fileData[i]+=d[i]/ch; }
+        filePos = 0;
+        srcNode = actx.createBufferSource(); srcNode.buffer = ab;
+        srcNode.connect(outGain); outGain.connect(actx.destination);
+        t0 = actx.currentTime + 0.1; srcNode.start(t0);
+        status('Playing '+fileName+' ('+sr+' Hz, mono downmix)');
+      } else {
+        // Fallback: let an <audio> element decode, then tap its output
+        mediaEl = new Audio(); mediaEl.preload = 'auto';
+        mediaUrl = URL.createObjectURL(new Blob([fileBuf],{type:fileType||''}));
+        mediaEl.src = mediaUrl; mediaEnded = false;
+        mediaEl.onended = () => { mediaEnded = true; };
+        srcNode = actx.createMediaElementSource(mediaEl);
+        srcNode.connect(outGain); outGain.connect(actx.destination);
+        node = await makeTap(); srcNode.connect(node);
+        running = true;
+        try{ await mediaEl.play(); }
+        catch(e){ running = false; throw new Error('this browser could not decode "'+fileName+'". Try WAV, MP3 or OGG.'); }
+        status('Playing '+fileName+' (media-element fallback, '+tapKind+')');
+      }
     }
     running = true; paused = false; updateButtons();
   }catch(err){
@@ -359,13 +405,16 @@ function teardown(){
   if (stream) stream.getTracks().forEach(t=>t.stop());
   if (node) node.disconnect();
   if (actx) actx.close().catch(()=>{});
+  if (mediaEl){ try{ mediaEl.pause(); }catch(e){} mediaEl.removeAttribute('src'); }
+  if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+  mediaEl = mediaUrl = null;
   actx = stream = node = srcNode = outGain = null; fileData = null;
 }
 function stop(msg){ teardown(); if (recording) toggleRecord(); status(msg||'Stopped'); updateButtons(); }
 async function togglePause(){
   if (!running) return;
-  if (paused){ await actx.resume(); paused=false; status('Resumed'); }
-  else { await actx.suspend(); paused=true; status('Paused'); }
+  if (paused){ await actx.resume(); if (mediaEl) mediaEl.play().catch(()=>{}); paused=false; status('Resumed'); }
+  else { if (mediaEl) mediaEl.pause(); await actx.suspend(); paused=true; status('Paused'); }
   updateButtons();
 }
 
@@ -377,7 +426,7 @@ function tick(){
       const target = Math.min(fileData.length, Math.max(0, Math.floor((actx.currentTime-t0)*sr)));
       if (target > filePos){ pushSamples(fileData.subarray(filePos,target)); filePos = target; }
       if (filePos >= fileData.length && bl < S.fft){ stop('Finished '+fileName); }
-    }
+    } else if (mode==='file' && mediaEl && mediaEnded && bl < S.fft){ stop('Finished '+fileName); }
     let n = 0;
     while (running && bl >= S.fft && n < 16){ processFrame(); consume(S.hop); n++; }
     if (bl > S.fft + S.hop*8) consume(bl - S.fft);
@@ -527,7 +576,7 @@ async function loadAudioFile(f){
   if (!f) return;
   if (running) stop();
   try{
-    fileBuf = await f.arrayBuffer(); fileName = f.name;
+    fileBuf = await f.arrayBuffer(); fileName = f.name; fileType = f.type;
     $('modeFile').checked = true; $('modeFile').dispatchEvent(new Event('change'));
     $('fileName').textContent = f.name; status('Loaded '+f.name+'. Press Start.');
   }catch(err){ status('Could not read file: '+err.message); }
