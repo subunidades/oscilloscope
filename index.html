@@ -76,7 +76,7 @@ footer{
   </div>
   <button id="btnChoose" type="button" hidden>Choose file</button>
   <span id="fileName" hidden>No file selected</span>
-  <input id="filePick" class="vh" tabindex="-1" type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a">
+  <input id="filePick" class="vh" tabindex="-1" type="file">
   <button id="btnStart" class="primary" type="button">Start</button>
   <button id="btnPause" type="button" disabled>Pause</button>
   <span class="spacer"></span>
@@ -514,7 +514,6 @@ function updateButtons(){
   $('btnPause').disabled = !running;
   $('btnPause').textContent = paused ? 'Resume' : 'Pause';
   document.querySelectorAll('input[name=mode]').forEach(r=>r.disabled = running);
-  $('btnChoose').disabled = running;
 }
 document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('change',()=>{
   mode = r.value;
@@ -526,6 +525,7 @@ $('btnPause').onclick = togglePause;
 $('btnChoose').onclick = () => $('filePick').click();
 async function loadAudioFile(f){
   if (!f) return;
+  if (running) stop();
   try{
     fileBuf = await f.arrayBuffer(); fileName = f.name;
     $('modeFile').checked = true; $('modeFile').dispatchEvent(new Event('change'));
@@ -535,7 +535,7 @@ async function loadAudioFile(f){
 $('filePick').onchange = e => { loadAudioFile(e.target.files[0]); e.target.value=''; };
 ['dragover','dragenter'].forEach(t=>document.addEventListener(t,e=>{ e.preventDefault(); document.body.classList.add('drop'); }));
 ['dragleave','drop'].forEach(t=>document.addEventListener(t,e=>{ e.preventDefault(); document.body.classList.remove('drop'); }));
-document.addEventListener('drop',e=>{ if (!running) loadAudioFile(e.dataTransfer.files[0]); });
+document.addEventListener('drop',e=>{ loadAudioFile(e.dataTransfer.files[0]); });
 $('speakers').onchange = () => { if (outGain) outGain.gain.value = $('speakers').checked ? 1 : 0; };
 
 /* ---------- export / record / presets ---------- */
