@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>DFT Audio Visualizer</title>
 <style>
 :root{
@@ -19,7 +19,9 @@ html,body{height:100%;margin:0}
 body{
   background:var(--bg); color:var(--text);
   font:14px/1.4 "Avenir Next","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
-  display:flex; flex-direction:column; min-height:100vh;
+  display:flex; flex-direction:column; min-height:100vh; min-height:100dvh;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  -webkit-text-size-adjust:100%; touch-action:manipulation;
   font-variant-numeric:tabular-nums;
 }
 header{
@@ -45,7 +47,7 @@ button.rec[aria-pressed=true]{background:var(--rec);border-color:var(--rec);colo
 .spacer{flex:1}
 #fileName{color:var(--muted);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .controls{
-  display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr));
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr));
   gap:10px 18px; padding:12px 16px; border-bottom:1px solid var(--line);
 }
 .field{display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -62,7 +64,17 @@ footer{
   color:var(--muted);font-size:13px;display:flex;gap:16px;flex-wrap:wrap
 }
 #status{color:var(--text)}
-@media (max-width:640px){ main{padding:8px} .plot{min-height:170px} }
+@media (max-width:640px){
+  main{padding:8px} .plot{min-height:170px}
+  header{padding:10px 12px;gap:8px} .controls{padding:10px 12px;gap:8px 14px}
+  h1{width:100%}
+  button,select,input[type=number]{font-size:16px}
+}
+@media (pointer:coarse){
+  button,select,input[type=number]{min-height:44px}
+  .seg label{padding:11px 14px}
+  input[type=range]{min-height:32px}
+}
 @media (prefers-reduced-motion:reduce){ .plot{transition:none} }
 </style>
 </head>
@@ -313,6 +325,22 @@ const workletSrc = `class Tap extends AudioWorkletProcessor{
     if(this.n===512){this.port.postMessage(this.b.slice());this.n=0;}}}return true;}
 }registerProcessor('tap',Tap);`;
 
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+let iosKeep = null, iosKeepUrl = null;
+/* iOS: route audio to the media channel (plays even with the silent switch on) */
+function iosAudioSetup(){
+  try{ if (navigator.audioSession) navigator.audioSession.type = mode==='mic' ? 'play-and-record' : 'playback'; }catch(e){}
+  if (IS_IOS && mode==='file'){
+    try{
+      iosKeepUrl = URL.createObjectURL(encodeWav([new Float32Array(4410)],44100));
+      iosKeep = new Audio(); iosKeep.loop = true; iosKeep.setAttribute('playsinline','');
+      iosKeep.src = iosKeepUrl; iosKeep.play().catch(()=>{});
+    }catch(e){}
+  }
+}
+document.addEventListener('visibilitychange',()=>{
+  if (!document.hidden && running && !paused && actx && actx.state!=='running') actx.resume().catch(()=>{});
+});
 let tapKind = '', mediaEl = null, mediaUrl = null, mediaEnded = false, fileType = '';
 
 /* Capture tap with fallback: AudioWorklet -> ScriptProcessor */
@@ -349,6 +377,12 @@ async function start(){
   try{
     if (mode==='file' && !fileBuf){ status('Choose an audio file first.'); return; }
     actx = new (window.AudioContext||window.webkitAudioContext)();
+    iosAudioSetup();
+    actx.onstatechange = () => {
+      if (running && !paused && actx && actx.state!=='running'){
+        status('Audio interrupted. Trying to resume\u2026'); actx.resume().catch(()=>{});
+      }
+    };
     if (actx.state !== 'running') await actx.resume();
     sr = actx.sampleRate;
     resetAnalysis();
@@ -407,6 +441,9 @@ function teardown(){
   if (actx) actx.close().catch(()=>{});
   if (mediaEl){ try{ mediaEl.pause(); }catch(e){} mediaEl.removeAttribute('src'); }
   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+  if (iosKeep){ try{ iosKeep.pause(); }catch(e){} iosKeep.removeAttribute('src'); }
+  if (iosKeepUrl) URL.revokeObjectURL(iosKeepUrl);
+  iosKeep = iosKeepUrl = null;
   mediaEl = mediaUrl = null;
   actx = stream = node = srcNode = outGain = null; fileData = null;
 }
@@ -414,7 +451,7 @@ function stop(msg){ teardown(); if (recording) toggleRecord(); status(msg||'Stop
 async function togglePause(){
   if (!running) return;
   if (paused){ await actx.resume(); if (mediaEl) mediaEl.play().catch(()=>{}); paused=false; status('Resumed'); }
-  else { if (mediaEl) mediaEl.pause(); await actx.suspend(); paused=true; status('Paused'); }
+  else { paused=true; if (mediaEl) mediaEl.pause(); await actx.suspend(); status('Paused'); }
   updateButtons();
 }
 
@@ -438,7 +475,7 @@ function tick(){
 const cvSpec=$('cvSpec'), cvGram=$('cvGram');
 const view = { spec:{w:0,h:0,dpr:1}, gram:{w:0,h:0,dpr:1} };
 function fit(cv, v){
-  const dpr = window.devicePixelRatio||1, r = cv.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio||1, 2), r = cv.getBoundingClientRect();
   const w = Math.max(1,Math.round(r.width*dpr)), h = Math.max(1,Math.round(r.height*dpr));
   if (cv.width!==w || cv.height!==h){ cv.width=w; cv.height=h; }
   v.w=r.width; v.h=r.height; v.dpr=dpr;
@@ -594,7 +631,7 @@ function stamp(){
 }
 function download(blob, name){
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name;
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }
 function encodeWav(chunks, rate){
   let n=0; chunks.forEach(c=>n+=c.length);
