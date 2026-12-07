@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DFT Audio Visualizer</title>
+<style>
+:root{
+  --bg:#0f1318; --panel:#171c23; --panel-2:#1e252e; --line:#2b343f;
+  --text:#d9dfe7; --muted:#8a95a3; --accent:#f2c14e; --accent-ink:#1a1405;
+  --rec:#e5484d; --flash:#4a0f12;
+  color-scheme: dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:var(--bg); color:var(--text);
+  font:14px/1.4 "Avenir Next","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
+  display:flex; flex-direction:column; min-height:100vh;
+  font-variant-numeric:tabular-nums;
+}
+header{
+  display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px;
+  padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel);
+}
+h1{font-size:16px;font-weight:600;margin:0 8px 0 0;letter-spacing:.01em}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label{padding:6px 12px;cursor:pointer;color:var(--muted);background:var(--panel-2)}
+.seg input:checked+label{background:var(--accent);color:var(--accent-ink);font-weight:600}
+.seg input:focus-visible+label{outline:2px solid var(--text);outline-offset:-2px}
+button,select,input[type=number]{
+  font:inherit;color:var(--text);background:var(--panel-2);
+  border:1px solid var(--line);border-radius:6px;padding:6px 12px;
+}
+button{cursor:pointer}
+button:hover:not(:disabled){border-color:var(--muted)}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.rec[aria-pressed=true]{background:var(--rec);border-color:var(--rec);color:#fff}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.spacer{flex:1}
+#fileName{color:var(--muted);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.controls{
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr));
+  gap:10px 18px; padding:12px 16px; border-bottom:1px solid var(--line);
+}
+.field{display:flex;flex-direction:column;gap:4px;min-width:0}
+.field>span{color:var(--muted);font-size:12px;display:flex;justify-content:space-between}
+.field output{color:var(--text)}
+.field select,.field input[type=number]{width:100%}
+input[type=range]{width:100%;accent-color:var(--accent);margin:4px 0}
+main{flex:1;display:flex;flex-direction:column;min-height:0;padding:10px 16px;gap:10px}
+.plot{position:relative;flex:1;min-height:200px;background:#000;border:1px solid var(--line);border-radius:6px;overflow:hidden;transition:background-color .12s}
+.plot.flash{background:var(--flash)}
+.plot canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+footer{
+  padding:8px 16px;border-top:1px solid var(--line);background:var(--panel);
+  color:var(--muted);font-size:13px;display:flex;gap:16px;flex-wrap:wrap
+}
+#status{color:var(--text)}
+@media (max-width:640px){ main{padding:8px} .plot{min-height:170px} }
+@media (prefers-reduced-motion:reduce){ .plot{transition:none} }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>DFT Audio Visualizer</h1>
+  <div class="seg" role="radiogroup" aria-label="Input source">
+    <input type="radio" name="mode" id="modeMic" value="mic" checked><label for="modeMic">Microphone</label>
+    <input type="radio" name="mode" id="modeFile" value="file"><label for="modeFile">Audio file</label>
+  </div>
+  <button id="btnChoose" type="button" hidden>Choose file</button>
+  <span id="fileName" hidden>No file selected</span>
+  <input id="filePick" type="file" accept="audio/*" hidden>
+  <button id="btnStart" class="primary" type="button">Start</button>
+  <button id="btnPause" type="button" disabled>Pause</button>
+  <span class="spacer"></span>
+  <label style="display:flex;gap:6px;align-items:center;color:var(--muted)" id="speakerWrap" hidden>
+    <input type="checkbox" id="speakers" checked> Play through speakers
+  </label>
+  <button id="btnRecord" class="rec" type="button" aria-pressed="false">Record</button>
+  <button id="btnSnap" type="button">Snapshot</button>
+  <button id="btnSave" type="button">Save preset</button>
+  <button id="btnLoad" type="button">Load preset</button>
+  <input id="presetPick" type="file" accept=".json,application/json" hidden>
+</header>
+
+<section class="controls" aria-label="Analysis settings">
+  <label class="field"><span>FFT size</span>
+    <select id="fft"><option>512</option><option>1024</option><option>2048</option><option selected>4096</option><option>8192</option></select></label>
+  <label class="field"><span>Hop (samples)</span>
+    <input id="hop" type="number" min="64" max="4096" step="64" value="1024"></label>
+  <label class="field"><span>Window</span>
+    <select id="win"><option value="hann" selected>hann</option><option value="hamming">hamming</option><option value="blackman">blackman</option><option value="rect">rect</option></select></label>
+  <label class="field"><span>Smoothing <output id="oSmooth"></output></span>
+    <input id="smooth" type="range" min="0" max="99" value="69"></label>
+  <label class="field"><span>Gain <output id="oGain"></output></span>
+    <input id="gain" type="range" min="1" max="400" value="100"></label>
+  <label class="field"><span>dB floor <output id="oFloor"></output></span>
+    <input id="floor" type="range" min="-140" max="-20" value="-100"></label>
+  <label class="field"><span>Onset threshold <output id="oOnset"></output></span>
+    <input id="onset" type="range" min="1" max="30" value="8"></label>
+  <label class="field"><span>Peak labels <output id="oPeaks"></output></span>
+    <input id="peaks" type="range" min="1" max="20" value="6"></label>
+  <label class="field"><span>Colormap</span>
+    <select id="cmap"><option>viridis</option><option>plasma</option><option>inferno</option><option>grey</option></select></label>
+  <label class="field"><span>Spectrogram frames</span>
+    <input id="speclen" type="number" min="50" max="2000" step="50" value="300"></label>
+</section>
+
+<main>
+  <div class="plot" id="plotSpec"><canvas id="cvSpec" aria-label="Magnitude spectrum"></canvas></div>
+  <div class="plot" id="plotGram"><canvas id="cvGram" aria-label="Spectrogram"></canvas></div>
+</main>
+
+<footer>
+  <span id="status" role="status">Ready</span>
+  <span id="info"></span>
+</footer>
+
+<script>
+"use strict";
+/* ---------- constants ---------- */
+const MIN_HOP = 64, DB_CEIL = 0, FMIN = 20, GRAM_H = 256;
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const CMAP_STOPS = {
+  viridis:['#440154','#472d7b','#3b528b','#2c728e','#21918c','#28ae80','#5ec962','#addc30','#fde725'],
+  plasma:['#0d0887','#5402a3','#8b0aa5','#b93289','#db5c68','#f48849','#febc2a','#f0f921'],
+  inferno:['#000004','#160b39','#420a68','#6a176e','#932667','#bc3754','#dd513a','#f37819','#fca50a','#f6d746','#fcffa4'],
+  grey:['#000000','#ffffff']
+};
+const $ = id => document.getElementById(id);
+
+/* ---------- state ---------- */
+const S = { fft:4096, hop:1024, win:'hann', alpha:69/99, gain:1, floor:-100,
+            onsetThr:4, cmap:'viridis', peaks:6, specLen:300 };
+let sr = 44100;
+let mode = 'mic', running = false, paused = false;
+let actx = null, stream = null, node = null, srcNode = null, outGain = null;
+let fileBuf = null, fileName = '', fileData = null, filePos = 0, t0 = 0;
+let buf = new Float32Array(65536), bl = 0;
+let smoothSpec = null, magDb = null, freqPeaks = [];
+let prevMag = null, env = null, onsetFrames = 0;
+let sgram, sgHead = 0, rowInfo = [], lut = new Uint8ClampedArray(256*3);
+let gramDirty = true, flashTimer = 0;
+let recording = false, recChunks = [];
+
+/* ---------- DSP ---------- */
+const fftTables = {};
+function getFFT(n){
+  if (fftTables[n]) return fftTables[n];
+  const rev = new Uint32Array(n), bits = Math.log2(n);
+  for (let i=0;i<n;i++){ let r=0; for (let b=0;b<bits;b++) if (i & (1<<b)) r |= 1<<(bits-1-b); rev[i]=r; }
+  const cos = new Float64Array(n/2), sin = new Float64Array(n/2);
+  for (let k=0;k<n/2;k++){ cos[k]=Math.cos(2*Math.PI*k/n); sin[k]=Math.sin(2*Math.PI*k/n); }
+  return fftTables[n] = { rev, cos, sin, re:new Float64Array(n), im:new Float64Array(n) };
+}
+function fftInPlace(x, n){
+  const {rev,cos,sin,re,im} = getFFT(n);
+  for (let i=0;i<n;i++){ re[rev[i]] = x[i]; im[rev[i]] = 0; }
+  for (let size=2; size<=n; size<<=1){
+    const half=size>>1, step=n/size;
+    for (let i=0;i<n;i+=size){
+      for (let j=0,k=0;j<half;j++,k+=step){
+        const a=i+j, b=a+half, wr=cos[k], wi=-sin[k];
+        const tr=re[b]*wr-im[b]*wi, ti=re[b]*wi+im[b]*wr;
+        re[b]=re[a]-tr; im[b]=im[a]-ti; re[a]+=tr; im[a]+=ti;
+      }
+    }
+  }
+  return {re,im};
+}
+const winCache = {};
+function getWindow(name, n){
+  const key = name+n;
+  if (winCache[key]) return winCache[key];
+  const w = new Float64Array(n), d = n-1;
+  for (let i=0;i<n;i++){
+    const c = 2*Math.PI*i/d;
+    w[i] = name==='hann' ? 0.5-0.5*Math.cos(c)
+         : name==='hamming' ? 0.54-0.46*Math.cos(c)
+         : name==='blackman' ? 0.42-0.5*Math.cos(c)+0.08*Math.cos(2*c)
+         : 1;
+  }
+  let sum=0; for (let i=0;i<n;i++) sum+=w[i];
+  return winCache[key] = { w, sum: sum>0 ? sum : 1 };
+}
+function noteName(freq){
+  if (freq<=0) return {name:'--',cents:0};
+  const midi = 69 + 12*Math.log2(freq/440), r = Math.round(midi);
+  return { name: NOTE_NAMES[((r%12)+12)%12] + (Math.floor(r/12)-1), cents:(midi-r)*100 };
+}
+
+/* ---------- analysis buffers ---------- */
+function binCount(){ return S.fft/2 + 1; }
+
+function buildRowInfo(){
+  const nyq = sr/2, fmax = Math.min(20000, nyq), N = S.fft;
+  rowInfo = [];
+  for (let r=0;r<GRAM_H;r++){
+    const lo = FMIN*Math.pow(fmax/FMIN,(r-0.5)/(GRAM_H-1));
+    const hi = FMIN*Math.pow(fmax/FMIN,(r+0.5)/(GRAM_H-1));
+    const c  = FMIN*Math.pow(fmax/FMIN, r/(GRAM_H-1));
+    const bLo = Math.max(0, Math.floor(lo*N/sr)), bHi = Math.min(N/2, Math.ceil(hi*N/sr));
+    const pos = c*N/sr;
+    rowInfo.push({ bLo, bHi, i:Math.min(Math.floor(pos),N/2-1), f:pos-Math.floor(pos) });
+  }
+}
+function resetAnalysis(){
+  smoothSpec = null; magDb = null; freqPeaks = [];
+  prevMag = null; env = null; onsetFrames = 0; bl = 0;
+  sgram = new Float32Array(S.specLen * GRAM_H).fill(-200);
+  sgHead = 0; gramDirty = true;
+  buildRowInfo();
+}
+function buildLUT(){
+  const stops = CMAP_STOPS[S.cmap].map(h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16)));
+  for (let i=0;i<256;i++){
+    const p = i/255*(stops.length-1), k = Math.min(Math.floor(p), stops.length-2), f = p-k;
+    for (let c=0;c<3;c++) lut[i*3+c] = stops[k][c]*(1-f)+stops[k+1][c]*f;
+  }
+  gramDirty = true;
+}
+
+function pushSamples(a){
+  if (bl + a.length > buf.length){
+    const nb = new Float32Array(Math.max(buf.length*2, bl+a.length));
+    nb.set(buf.subarray(0,bl)); buf = nb;
+  }
+  buf.set(a, bl); bl += a.length;
+  if (recording) recChunks.push(Float32Array.from(a));
+}
+function consume(n){ buf.copyWithin(0, n, bl); bl -= n; }
+
+function processFrame(){
+  const N = S.fft, K = binCount();
+  const {w,sum} = getWindow(S.win, N);
+  const x = new Float64Array(N);
+  for (let i=0;i<N;i++) x[i] = buf[i]*S.gain*w[i];
+  const {re,im} = fftInPlace(x, N);
+  const mag = new Float64Array(K);
+  for (let k=0;k<K;k++) mag[k] = Math.hypot(re[k],im[k])/sum;
+
+  // onset (spectral flux)
+  let onset = false;
+  if (!prevMag){ prevMag = mag.slice(); }
+  else {
+    let flux = 0;
+    for (let k=0;k<K;k++){ const d = mag[k]-prevMag[k]; if (d>0) flux += d; }
+    prevMag = mag.slice();
+    env = env===null ? flux : 0.9*env + 0.1*flux;
+    onsetFrames++;
+    if (onsetFrames > 8) onset = flux > Math.max(1e-12, env*S.onsetThr);
+  }
+
+  const db = new Float32Array(K);
+  for (let k=0;k<K;k++) db[k] = Math.min(DB_CEIL, Math.max(S.floor, 20*Math.log10(Math.max(mag[k],1e-12))));
+  magDb = db;
+  if (!smoothSpec) smoothSpec = db.slice();
+  else for (let k=0;k<K;k++) smoothSpec[k] = S.alpha*smoothSpec[k] + (1-S.alpha)*db[k];
+
+  findPeaks();
+  writeColumn(db);
+  if (onset) flash();
+}
+
+function findPeaks(){
+  const s = smoothSpec, K = s.length, cand = [];
+  const k0 = Math.max(1, Math.ceil(FMIN*S.fft/sr));
+  for (let i=k0;i<K-1;i++){
+    if (s[i]>s[i-1] && s[i]>=s[i+1] && s[i] > S.floor+1) cand.push(i);
+  }
+  cand.sort((a,b)=>s[b]-s[a]);
+  freqPeaks = cand.slice(0, S.peaks).map(i=>{
+    const a=s[i-1], b=s[i], c=s[i+1], den=a-2*b+c;
+    const p = den!==0 ? Math.max(-0.5,Math.min(0.5,0.5*(a-c)/den)) : 0;
+    return { f:(i+p)*sr/S.fft, db:b-0.25*(a-c)*p };
+  });
+}
+
+function writeColumn(db){
+  const base = sgHead*GRAM_H;
+  for (let r=0;r<GRAM_H;r++){
+    const {bLo,bHi,i,f} = rowInfo[r];
+    let v;
+    if (bHi-bLo > 1){ v=-Infinity; for (let k=bLo;k<=bHi;k++) if (db[k]>v) v=db[k]; }
+    else v = db[i]*(1-f) + db[Math.min(i+1,db.length-1)]*f;
+    sgram[base+r] = v;
+  }
+  sgHead = (sgHead+1) % S.specLen;
+  gramDirty = true;
+}
+
+function flash(){
+  $('plotSpec').classList.add('flash');
+  document.title = 'DFT Audio Visualizer \u2014 ONSET';
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(()=>{
+    $('plotSpec').classList.remove('flash');
+    document.title = 'DFT Audio Visualizer';
+  }, 120);
+}
+
+/* ---------- audio sources ---------- */
+const workletSrc = `class Tap extends AudioWorkletProcessor{
+  constructor(){super();this.b=new Float32Array(512);this.n=0;}
+  process(inputs){const c=inputs[0][0];if(c){for(let i=0;i<c.length;i++){this.b[this.n++]=c[i];
+    if(this.n===512){this.port.postMessage(this.b.slice());this.n=0;}}}return true;}
+}registerProcessor('tap',Tap);`;
+
+async function start(){
+  try{
+    if (mode==='file' && !fileBuf){ status('Choose an audio file first.'); return; }
+    actx = new (window.AudioContext||window.webkitAudioContext)();
+    sr = actx.sampleRate;
+    resetAnalysis();
+    if (mode==='mic'){
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
+        throw new Error('Microphone access needs a secure context (https or localhost).');
+      stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+      const url = URL.createObjectURL(new Blob([workletSrc],{type:'application/javascript'}));
+      await actx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      srcNode = actx.createMediaStreamSource(stream);
+      node = new AudioWorkletNode(actx,'tap');
+      node.port.onmessage = e => { if (running && !paused) pushSamples(e.data); };
+      srcNode.connect(node);
+      status('Listening to microphone at '+sr+' Hz');
+    } else {
+      const ab = await actx.decodeAudioData(fileBuf.slice(0));
+      const ch = ab.numberOfChannels; fileData = new Float32Array(ab.length);
+      for (let c=0;c<ch;c++){ const d=ab.getChannelData(c); for (let i=0;i<ab.length;i++) fileData[i]+=d[i]/ch; }
+      filePos = 0;
+      srcNode = actx.createBufferSource(); srcNode.buffer = ab;
+      outGain = actx.createGain(); outGain.gain.value = $('speakers').checked ? 1 : 0;
+      srcNode.connect(outGain); outGain.connect(actx.destination);
+      t0 = actx.currentTime + 0.1; srcNode.start(t0);
+      status('Playing '+fileName+' ('+sr+' Hz, mono downmix)');
+    }
+    running = true; paused = false; updateButtons();
+  }catch(err){
+    status('Could not start: '+err.message); teardown(); updateButtons();
+  }
+}
+function teardown(){
+  running = false; paused = false;
+  try{ if (srcNode && srcNode.stop) srcNode.stop(); }catch(e){}
+  if (stream) stream.getTracks().forEach(t=>t.stop());
+  if (node) node.disconnect();
+  if (actx) actx.close().catch(()=>{});
+  actx = stream = node = srcNode = outGain = null; fileData = null;
+}
+function stop(msg){ teardown(); if (recording) toggleRecord(); status(msg||'Stopped'); updateButtons(); }
+async function togglePause(){
+  if (!running) return;
+  if (paused){ await actx.resume(); paused=false; status('Resumed'); }
+  else { await actx.suspend(); paused=true; status('Paused'); }
+  updateButtons();
+}
+
+/* ---------- main loop ---------- */
+function tick(){
+  requestAnimationFrame(tick);
+  if (running && !paused){
+    if (mode==='file' && fileData){
+      const target = Math.min(fileData.length, Math.max(0, Math.floor((actx.currentTime-t0)*sr)));
+      if (target > filePos){ pushSamples(fileData.subarray(filePos,target)); filePos = target; }
+      if (filePos >= fileData.length && bl < S.fft){ stop('Finished '+fileName); }
+    }
+    let n = 0;
+    while (running && bl >= S.fft && n < 16){ processFrame(); consume(S.hop); n++; }
+    if (bl > S.fft + S.hop*8) consume(bl - S.fft);
+  }
+  drawSpectrum(); drawGram();
+}
+
+/* ---------- drawing ---------- */
+const cvSpec=$('cvSpec'), cvGram=$('cvGram');
+const view = { spec:{w:0,h:0,dpr:1}, gram:{w:0,h:0,dpr:1} };
+function fit(cv, v){
+  const dpr = window.devicePixelRatio||1, r = cv.getBoundingClientRect();
+  const w = Math.max(1,Math.round(r.width*dpr)), h = Math.max(1,Math.round(r.height*dpr));
+  if (cv.width!==w || cv.height!==h){ cv.width=w; cv.height=h; }
+  v.w=r.width; v.h=r.height; v.dpr=dpr;
+  const c = cv.getContext('2d'); c.setTransform(dpr,0,0,dpr,0,0);
+  return c;
+}
+const M = {l:52, r:14, t:10, b:28};
+const AXIS_COLOR='#8a95a3', GRID_COLOR='rgba(255,255,255,.10)';
+const fmtF = f => f>=1000 ? (f/1000)+'k' : ''+f;
+const FTICKS = [20,50,100,200,500,1000,2000,5000,10000,20000];
+
+function drawSpectrum(){
+  const c = fit(cvSpec, view.spec), {w,h} = view.spec;
+  c.clearRect(0,0,w,h);
+  const pw = w-M.l-M.r, ph = h-M.t-M.b, fmax = Math.min(20000, sr/2);
+  const X = f => M.l + Math.log(f/FMIN)/Math.log(fmax/FMIN)*pw;
+  const Y = d => M.t + (DB_CEIL-d)/(DB_CEIL-S.floor)*ph;
+  c.font='11px system-ui,sans-serif'; c.fillStyle=AXIS_COLOR; c.strokeStyle=GRID_COLOR; c.lineWidth=1;
+  c.textAlign='center'; c.textBaseline='top';
+  FTICKS.filter(f=>f<=fmax).forEach(f=>{
+    const x=Math.round(X(f))+.5; c.beginPath(); c.moveTo(x,M.t); c.lineTo(x,M.t+ph); c.stroke();
+    c.fillText(fmtF(f),x,M.t+ph+6);
+  });
+  c.textAlign='right'; c.textBaseline='middle';
+  for (let d=DB_CEIL; d>=S.floor; d-=20){
+    const y=Math.round(Y(d))+.5; c.beginPath(); c.moveTo(M.l,y); c.lineTo(M.l+pw,y); c.stroke();
+    c.fillText(d+' dB',M.l-6,y);
+  }
+  c.textAlign='right'; c.textBaseline='bottom'; c.fillText('Hz',w-M.r,h-2);
+  if (!smoothSpec) return;
+  c.save(); c.beginPath(); c.rect(M.l,M.t,pw,ph); c.clip();
+  c.strokeStyle='#f2c14e'; c.lineWidth=1.5; c.beginPath();
+  let first=true;
+  for (let k=1;k<smoothSpec.length;k++){
+    const f=k*sr/S.fft; if (f<FMIN*0.9 || f>fmax*1.02) continue;
+    const x=X(f), y=Y(smoothSpec[k]);
+    if (first){ c.moveTo(x,y); first=false; } else c.lineTo(x,y);
+  }
+  c.stroke(); c.restore();
+  c.font='11px system-ui,sans-serif'; c.textAlign='center'; c.fillStyle='#fff';
+  freqPeaks.forEach(p=>{
+    if (p.f<FMIN || p.f>fmax) return;
+    const x = Math.max(M.l+34, Math.min(M.l+pw-34, X(p.f))), y = Y(p.db);
+    const n = noteName(p.f);
+    c.fillStyle='#f2c14e'; c.beginPath(); c.arc(X(p.f),y,2.5,0,6.283); c.fill();
+    c.fillStyle='#fff';
+    const below = y < M.t+34;
+    c.textBaseline = below ? 'top' : 'bottom';
+    const y1 = below ? y+6 : y-6;
+    c.fillText(`${p.f.toFixed(1)} Hz`, x, below ? y1 : y1-13);
+    c.fillText(`${n.name} ${n.cents>=0?'+':''}${n.cents.toFixed(1)}c`, x, below ? y1+13 : y1);
+  });
+}
+
+const gramCanvas = document.createElement('canvas'); gramCanvas.height = GRAM_H;
+function renderGram(){
+  const W = S.specLen;
+  if (gramCanvas.width !== W) gramCanvas.width = W;
+  const g = gramCanvas.getContext('2d'), img = g.createImageData(W, GRAM_H), d = img.data;
+  const span = DB_CEIL - S.floor;
+  for (let x=0;x<W;x++){
+    const col = ((sgHead+x)%W)*GRAM_H;
+    for (let r=0;r<GRAM_H;r++){
+      const t = Math.max(0, Math.min(1, (sgram[col+r]-S.floor)/span));
+      const li = Math.round(t*255)*3, o = ((GRAM_H-1-r)*W + x)*4;
+      d[o]=lut[li]; d[o+1]=lut[li+1]; d[o+2]=lut[li+2]; d[o+3]=255;
+    }
+  }
+  g.putImageData(img,0,0); gramDirty=false;
+}
+function drawGram(){
+  const c = fit(cvGram, view.gram), {w,h} = view.gram;
+  if (gramDirty) renderGram();
+  c.clearRect(0,0,w,h);
+  const pw = w-M.l-M.r, ph = h-M.t-M.b, fmax = Math.min(20000, sr/2);
+  c.imageSmoothingEnabled = true;
+  c.drawImage(gramCanvas, M.l, M.t, pw, ph);
+  c.font='11px system-ui,sans-serif'; c.fillStyle=AXIS_COLOR; c.strokeStyle='rgba(255,255,255,.25)';
+  c.textAlign='right'; c.textBaseline='middle';
+  FTICKS.filter(f=>f<=fmax && [100,1000,10000].includes(f)).forEach(f=>{
+    const y = Math.round(M.t + (1-Math.log(f/FMIN)/Math.log(fmax/FMIN))*ph)+.5;
+    c.beginPath(); c.moveTo(M.l-4,y); c.lineTo(M.l,y); c.stroke();
+    c.fillText(fmtF(f)+' Hz',M.l-8,y);
+  });
+  c.textBaseline='top'; c.textAlign='left';
+  c.fillText('\u2212'+(S.specLen*S.hop/sr).toFixed(1)+' s', M.l, M.t+ph+6);
+  c.textAlign='right'; c.fillText('now', M.l+pw, M.t+ph+6);
+}
+new ResizeObserver(()=>{ gramDirty=true; }).observe(cvGram);
+
+/* ---------- controls ---------- */
+function readControls(){
+  const fft = +$('fft').value;
+  const hop = Math.max(MIN_HOP, Math.min(Math.round(+$('hop').value)||1024, fft));
+  const len = Math.max(50, Math.min(Math.round(+$('speclen').value)||300, 2000));
+  const needReset = fft!==S.fft || len!==S.specLen;
+  S.fft = fft; $('hop').max = fft;
+  if (hop !== +$('hop').value) $('hop').value = hop;
+  S.hop = hop; S.specLen = len;
+  S.win = $('win').value;
+  S.alpha = +$('smooth').value/99;
+  S.gain = +$('gain').value/100;
+  S.floor = +$('floor').value;
+  S.onsetThr = +$('onset').value/2;
+  S.peaks = +$('peaks').value;
+  if (S.cmap !== $('cmap').value){ S.cmap = $('cmap').value; buildLUT(); }
+  $('oSmooth').textContent = S.alpha.toFixed(2);
+  $('oGain').textContent = S.gain.toFixed(2)+'\u00d7';
+  $('oFloor').textContent = S.floor+' dB';
+  $('oOnset').textContent = S.onsetThr.toFixed(1);
+  $('oPeaks').textContent = S.peaks;
+  if (needReset){ resetAnalysis(); }
+  gramDirty = true;
+  $('info').textContent = `${(sr/fft).toFixed(2)} Hz/bin \u00b7 ${(hop/sr*1000).toFixed(1)} ms hop`;
+}
+['fft','hop','win','smooth','gain','floor','onset','peaks','cmap','speclen']
+  .forEach(id => $(id).addEventListener('input', readControls));
+
+function status(msg){ $('status').textContent = msg; }
+function updateButtons(){
+  $('btnStart').textContent = running ? 'Stop' : 'Start';
+  $('btnPause').disabled = !running;
+  $('btnPause').textContent = paused ? 'Resume' : 'Pause';
+  document.querySelectorAll('input[name=mode]').forEach(r=>r.disabled = running);
+  $('btnChoose').disabled = running;
+}
+document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('change',()=>{
+  mode = r.value;
+  const f = mode==='file';
+  $('btnChoose').hidden = !f; $('fileName').hidden = !f; $('speakerWrap').hidden = !f;
+}));
+$('btnStart').onclick = () => running ? stop() : start();
+$('btnPause').onclick = togglePause;
+$('btnChoose').onclick = () => $('filePick').click();
+$('filePick').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  fileBuf = await f.arrayBuffer(); fileName = f.name;
+  $('fileName').textContent = f.name; status('Loaded '+f.name+'. Press Start.');
+};
+$('speakers').onchange = () => { if (outGain) outGain.gain.value = $('speakers').checked ? 1 : 0; };
+
+/* ---------- export / record / presets ---------- */
+function stamp(){
+  const d=new Date(), p=n=>String(n).padStart(2,'0');
+  return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+function download(blob, name){
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+function encodeWav(chunks, rate){
+  let n=0; chunks.forEach(c=>n+=c.length);
+  const out=new DataView(new ArrayBuffer(44+n*2));
+  const str=(o,s)=>{for(let i=0;i<s.length;i++)out.setUint8(o+i,s.charCodeAt(i));};
+  str(0,'RIFF'); out.setUint32(4,36+n*2,true); str(8,'WAVEfmt ');
+  out.setUint32(16,16,true); out.setUint16(20,1,true); out.setUint16(22,1,true);
+  out.setUint32(24,rate,true); out.setUint32(28,rate*2,true); out.setUint16(32,2,true); out.setUint16(34,16,true);
+  str(36,'data'); out.setUint32(40,n*2,true);
+  let o=44; chunks.forEach(c=>{for(let i=0;i<c.length;i++){const s=Math.max(-1,Math.min(1,c[i]));out.setInt16(o,s<0?s*0x8000:s*0x7fff,true);o+=2;}});
+  return new Blob([out],{type:'audio/wav'});
+}
+function toggleRecord(){
+  const b=$('btnRecord');
+  if (!recording){
+    recording=true; recChunks=[]; b.textContent='Stop recording'; b.setAttribute('aria-pressed','true');
+    status(running ? 'Recording\u2026' : 'Recording armed. Press Start to capture audio.');
+  } else {
+    recording=false; b.textContent='Record'; b.setAttribute('aria-pressed','false');
+    if (recChunks.length){ const name=`recording_${stamp()}.wav`; download(encodeWav(recChunks,sr),name); status('Saved '+name); }
+    else status('No audio recorded.');
+    recChunks=[];
+  }
+}
+$('btnRecord').onclick = toggleRecord;
+$('btnSnap').onclick = () => {
+  cvGram.toBlob(b=>{ const name=`spectrogram_snapshot_${stamp()}.png`; download(b,name); status('Saved '+name); });
+};
+$('btnSave').onclick = () => {
+  const preset = { fft_size:S.fft, hop:S.hop, window:S.win, smooth:S.alpha, gain:S.gain,
+                   spec_len:S.specLen, db_floor:S.floor, colormap:S.cmap, onset_thr:S.onsetThr };
+  download(new Blob([JSON.stringify(preset,null,2)],{type:'application/json'}), `dft_preset_${stamp()}.json`);
+  status('Preset saved');
+};
+$('btnLoad').onclick = () => $('presetPick').click();
+$('presetPick').onchange = async e => {
+  const f=e.target.files[0]; e.target.value=''; if(!f) return;
+  try{
+    const p = JSON.parse(await f.text());
+    if (p.fft_size!==undefined){
+      const n=parseInt(p.fft_size,10);
+      if (!(n>=64 && n<=32768 && (n&(n-1))===0)) throw new Error('fft_size must be a power of two');
+      if (![...$('fft').options].some(o=>+o.value===n)){
+        const o=new Option(n,n); const opts=[...$('fft').options];
+        const before=opts.find(x=>+x.value>n); $('fft').add(o,before||null);
+      }
+      $('fft').value = n;
+    }
+    if (p.hop!==undefined) $('hop').value = p.hop;
+    if (p.window && ['hann','hamming','blackman','rect'].includes(p.window)) $('win').value = p.window;
+    if (p.smooth!==undefined) $('smooth').value = Math.round(p.smooth*99);
+    if (p.gain!==undefined) $('gain').value = Math.round(p.gain*100);
+    if (p.spec_len!==undefined) $('speclen').value = p.spec_len;
+    if (p.db_floor!==undefined) $('floor').value = Math.round(p.db_floor);
+    if (p.onset_thr!==undefined) $('onset').value = Math.round(p.onset_thr*2);
+    if (p.colormap && CMAP_STOPS[p.colormap]) $('cmap').value = p.colormap;
+    readControls(); status('Preset loaded: '+f.name);
+  }catch(err){ status('Load failed: '+err.message); }
+};
+
+/* ---------- boot ---------- */
+buildLUT(); resetAnalysis(); readControls(); updateButtons();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
