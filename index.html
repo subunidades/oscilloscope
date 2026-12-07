@@ -50,7 +50,7 @@ button.rec[aria-pressed=true]{background:var(--rec);border-color:var(--rec);colo
 }
 .field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .field>span{color:var(--muted);font-size:12px;display:flex;justify-content:space-between}
-.field output{color:var(--text)}
+.field>span>span{color:var(--text)}
 .field select,.field input[type=number]{width:100%}
 input[type=range]{width:100%;accent-color:var(--accent);margin:4px 0}
 main{flex:1;display:flex;flex-direction:column;min-height:0;padding:10px 16px;gap:10px}
@@ -97,15 +97,15 @@ footer{
     <input id="hop" type="number" min="64" max="4096" step="64" value="1024"></label>
   <label class="field"><span>Window</span>
     <select id="win"><option value="hann" selected>hann</option><option value="hamming">hamming</option><option value="blackman">blackman</option><option value="rect">rect</option></select></label>
-  <label class="field"><span>Smoothing <output id="oSmooth"></output></span>
+  <label class="field"><span>Smoothing <span id="oSmooth"></span></span>
     <input id="smooth" type="range" min="0" max="99" value="69"></label>
-  <label class="field"><span>Gain <output id="oGain"></output></span>
+  <label class="field"><span>Gain <span id="oGain"></span></span>
     <input id="gain" type="range" min="1" max="400" value="100"></label>
-  <label class="field"><span>dB floor <output id="oFloor"></output></span>
+  <label class="field"><span>dB floor <span id="oFloor"></span></span>
     <input id="floor" type="range" min="-140" max="-20" value="-100"></label>
-  <label class="field"><span>Onset threshold <output id="oOnset"></output></span>
+  <label class="field"><span>Onset threshold <span id="oOnset"></span></span>
     <input id="onset" type="range" min="1" max="30" value="8"></label>
-  <label class="field"><span>Peak labels <output id="oPeaks"></output></span>
+  <label class="field"><span>Peak labels <span id="oPeaks"></span></span>
     <input id="peaks" type="range" min="1" max="20" value="6"></label>
   <label class="field"><span>Colormap</span>
     <select id="cmap"><option>viridis</option><option>plasma</option><option>inferno</option><option>grey</option></select></label>
