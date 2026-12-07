@@ -12,6 +12,9 @@
   color-scheme: dark;
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+.plot.drop{outline:2px dashed var(--accent);outline-offset:-4px}
 html,body{height:100%;margin:0}
 body{
   background:var(--bg); color:var(--text);
@@ -73,7 +76,7 @@ footer{
   </div>
   <button id="btnChoose" type="button" hidden>Choose file</button>
   <span id="fileName" hidden>No file selected</span>
-  <input id="filePick" type="file" accept="audio/*" hidden>
+  <input id="filePick" class="vh" tabindex="-1" type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a">
   <button id="btnStart" class="primary" type="button">Start</button>
   <button id="btnPause" type="button" disabled>Pause</button>
   <span class="spacer"></span>
@@ -84,7 +87,7 @@ footer{
   <button id="btnSnap" type="button">Snapshot</button>
   <button id="btnSave" type="button">Save preset</button>
   <button id="btnLoad" type="button">Load preset</button>
-  <input id="presetPick" type="file" accept=".json,application/json" hidden>
+  <input id="presetPick" class="vh" tabindex="-1" type="file" accept=".json,application/json">
 </header>
 
 <section class="controls" aria-label="Analysis settings">
@@ -314,6 +317,7 @@ async function start(){
   try{
     if (mode==='file' && !fileBuf){ status('Choose an audio file first.'); return; }
     actx = new (window.AudioContext||window.webkitAudioContext)();
+    if (actx.state !== 'running') await actx.resume();
     sr = actx.sampleRate;
     resetAnalysis();
     if (mode==='mic'){
@@ -329,7 +333,12 @@ async function start(){
       srcNode.connect(node);
       status('Listening to microphone at '+sr+' Hz');
     } else {
-      const ab = await actx.decodeAudioData(fileBuf.slice(0));
+      status('Decoding '+fileName+'\u2026');
+      const ab = await new Promise((res,rej)=>{
+        const p = actx.decodeAudioData(fileBuf.slice(0), res, rej);
+        if (p && p.catch) p.catch(rej);
+      }).catch(()=>{ throw new Error('this browser could not decode "'+fileName+'". Try WAV, MP3 or OGG.'); });
+      if (actx.state !== 'running') await actx.resume();
       const ch = ab.numberOfChannels; fileData = new Float32Array(ab.length);
       for (let c=0;c<ch;c++){ const d=ab.getChannelData(c); for (let i=0;i<ab.length;i++) fileData[i]+=d[i]/ch; }
       filePos = 0;
@@ -515,11 +524,18 @@ document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('cha
 $('btnStart').onclick = () => running ? stop() : start();
 $('btnPause').onclick = togglePause;
 $('btnChoose').onclick = () => $('filePick').click();
-$('filePick').onchange = async e => {
-  const f = e.target.files[0]; if (!f) return;
-  fileBuf = await f.arrayBuffer(); fileName = f.name;
-  $('fileName').textContent = f.name; status('Loaded '+f.name+'. Press Start.');
-};
+async function loadAudioFile(f){
+  if (!f) return;
+  try{
+    fileBuf = await f.arrayBuffer(); fileName = f.name;
+    $('modeFile').checked = true; $('modeFile').dispatchEvent(new Event('change'));
+    $('fileName').textContent = f.name; status('Loaded '+f.name+'. Press Start.');
+  }catch(err){ status('Could not read file: '+err.message); }
+}
+$('filePick').onchange = e => { loadAudioFile(e.target.files[0]); e.target.value=''; };
+['dragover','dragenter'].forEach(t=>document.addEventListener(t,e=>{ e.preventDefault(); document.body.classList.add('drop'); }));
+['dragleave','drop'].forEach(t=>document.addEventListener(t,e=>{ e.preventDefault(); document.body.classList.remove('drop'); }));
+document.addEventListener('drop',e=>{ if (!running) loadAudioFile(e.dataTransfer.files[0]); });
 $('speakers').onchange = () => { if (outGain) outGain.gain.value = $('speakers').checked ? 1 : 0; };
 
 /* ---------- export / record / presets ---------- */
