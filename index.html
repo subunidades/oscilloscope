@@ -93,7 +93,7 @@ footer{
   <button id="btnPause" type="button" disabled>Pause</button>
   <span class="spacer"></span>
   <label style="display:flex;gap:6px;align-items:center;color:var(--muted)" id="speakerWrap">
-    <input type="checkbox" id="speakers" checked> Hear audio (use headphones for mic)
+    <input type="checkbox" id="speakers"> Hear audio (mic: can echo)
   </label>
   <button id="btnTest" type="button">Test tone</button>
   <button id="btnRecord" class="rec" type="button" aria-pressed="false">Record</button>
@@ -344,6 +344,22 @@ function iosAudioSetup(){
 document.addEventListener('visibilitychange',()=>{
   if (!document.hidden && running && !paused && actx && actx.state!=='running') actx.resume().catch(()=>{});
 });
+/* headphones plugged/unplugged or route changed: iOS pauses/reconfigures audio, so wake it back up */
+let routeT = 0;
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener){
+  navigator.mediaDevices.addEventListener('devicechange', () => {
+    if (!running || paused || !actx) return;
+    clearTimeout(routeT);
+    routeT = setTimeout(async () => {
+      try{ await actx.resume(); }catch(e){}
+      if (mediaEl && mediaEl.paused && !mediaEnded) mediaEl.play().catch(()=>{});
+      sr = actx.sampleRate;
+      status(actx.state==='running'
+        ? 'Audio device changed. If the sound is off or delayed, tap Stop then Start.'
+        : 'Audio device changed and audio paused. Tap Stop then Start.');
+    }, 300);
+  });
+}
 let tapKind = '', mediaEl = null, mediaUrl = null, mediaEnded = false, fileType = '';
 
 /* Capture tap with fallback: AudioWorklet -> ScriptProcessor */
@@ -378,7 +394,15 @@ async function getMic(){
   }
 }
 
+let starting = false;
 async function start(){
+  if (starting) return;
+  starting = true; $('btnStart').disabled = true;
+  try{ await startInner(); }
+  finally{ starting = false; $('btnStart').disabled = false; }
+}
+async function startInner(){
+  if (actx) teardown();   /* never leave an earlier copy playing */
   try{
     if (mode==='file' && !fileBuf){ status('Choose an audio file first.'); return; }
     const AC = window.AudioContext||window.webkitAudioContext;
@@ -625,7 +649,7 @@ function updateButtons(){
 document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('change',()=>{
   mode = r.value;
   const f = mode==='file';
-  $('btnChoose').hidden = !f; $('fileName').hidden = !f;
+  $('btnChoose').hidden = !f; $('fileName').hidden = !f; $('speakers').checked = f;
 }));
 $('btnStart').onclick = () => running ? stop() : start();
 $('btnPause').onclick = togglePause;
