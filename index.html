@@ -95,6 +95,7 @@ footer{
   <label style="display:flex;gap:6px;align-items:center;color:var(--muted)" id="speakerWrap">
     <input type="checkbox" id="speakers" checked> Hear audio (use headphones for mic)
   </label>
+  <button id="btnTest" type="button">Test tone</button>
   <button id="btnRecord" class="rec" type="button" aria-pressed="false">Record</button>
   <button id="btnSnap" type="button">Snapshot</button>
   <button id="btnSave" type="button">Save preset</button>
@@ -376,7 +377,8 @@ async function getMic(){
 async function start(){
   try{
     if (mode==='file' && !fileBuf){ status('Choose an audio file first.'); return; }
-    actx = new (window.AudioContext||window.webkitAudioContext)();
+    const AC = window.AudioContext||window.webkitAudioContext;
+    try{ actx = new AC({latencyHint:'interactive'}); }catch(e){ actx = new AC(); }
     iosAudioSetup();
     actx.onstatechange = () => {
       if (running && !paused && actx && actx.state!=='running'){
@@ -462,13 +464,13 @@ function tick(){
   requestAnimationFrame(tick);
   if (running && !paused){
     if (mode==='file' && fileData){
-      const target = Math.min(fileData.length, Math.max(0, Math.floor((actx.currentTime-t0)*sr)));
+      const target = Math.min(fileData.length, Math.max(0, Math.floor((actx.currentTime-t0-(actx.outputLatency||0))*sr)));
       if (target > filePos){ pushSamples(fileData.subarray(filePos,target)); filePos = target; }
       if (filePos >= fileData.length && bl < S.fft){ stop('Finished '+fileName); }
     } else if (mode==='file' && mediaEl && mediaEnded && bl < S.fft){ stop('Finished '+fileName); }
     let n = 0;
-    while (running && bl >= S.fft && n < 16){ processFrame(); consume(S.hop); n++; }
-    if (bl > S.fft + S.hop*8) consume(bl - S.fft);
+    while (running && bl >= S.fft && n < 4){ processFrame(); consume(S.hop); n++; }
+    if (bl > S.fft + S.hop*4) consume(bl - S.fft);
   }
   drawSpectrum(); drawGram();
 }
@@ -477,7 +479,7 @@ function tick(){
 const cvSpec=$('cvSpec'), cvGram=$('cvGram');
 const view = { spec:{w:0,h:0,dpr:1}, gram:{w:0,h:0,dpr:1} };
 function fit(cv, v){
-  const dpr = Math.min(window.devicePixelRatio||1, 2), r = cv.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio||1, 1), r = cv.getBoundingClientRect();
   const w = Math.max(1,Math.round(r.width*dpr)), h = Math.max(1,Math.round(r.height*dpr));
   if (cv.width!==w || cv.height!==h){ cv.width=w; cv.height=h; }
   v.w=r.width; v.h=r.height; v.dpr=dpr;
@@ -659,6 +661,17 @@ function toggleRecord(){
   }
 }
 $('btnRecord').onclick = toggleRecord;
+$('btnTest').onclick = async () => {
+  try{
+    const c = new (window.AudioContext||window.webkitAudioContext)();
+    await c.resume();
+    const o = c.createOscillator(), g = c.createGain();
+    o.frequency.value = 440; g.gain.value = 0.2;
+    o.connect(g); g.connect(c.destination); o.start();
+    status('Test tone playing: context '+c.state+', '+c.sampleRate+' Hz. Hear a beep? If not, it is your device/browser output, not the app.');
+    setTimeout(()=>{ o.stop(); c.close(); }, 1500);
+  }catch(err){ status('Test tone failed: '+err.message); }
+};
 $('btnSnap').onclick = () => {
   cvGram.toBlob(b=>{ const name=`spectrogram_snapshot_${stamp()}.png`; download(b,name); status('Saved '+name); });
 };
