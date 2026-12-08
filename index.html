@@ -134,6 +134,7 @@ footer{
 <footer>
   <span id="status" role="status">Ready</span>
   <span id="info"></span>
+  <span id="diag" style="width:100%;font-size:12px"></span>
 </footer>
 
 <script>
@@ -162,6 +163,7 @@ let prevMag = null, env = null, onsetFrames = 0;
 let sgram, sgHead = 0, rowInfo = [], lut = new Uint8ClampedArray(256*3);
 let gramDirty = true, flashTimer = 0;
 let recording = false, recChunks = [];
+let rx = 0, diagT = 0;
 
 /* ---------- DSP ---------- */
 const fftTables = {};
@@ -225,7 +227,7 @@ function buildRowInfo(){
   }
 }
 function resetAnalysis(){
-  smoothSpec = null; magDb = null; freqPeaks = [];
+  rx = 0; smoothSpec = null; magDb = null; freqPeaks = [];
   prevMag = null; env = null; onsetFrames = 0; bl = 0;
   sgram = new Float32Array(S.specLen * GRAM_H).fill(-200);
   sgHead = 0; gramDirty = true;
@@ -245,7 +247,7 @@ function pushSamples(a){
     const nb = new Float32Array(Math.max(buf.length*2, bl+a.length));
     nb.set(buf.subarray(0,bl)); buf = nb;
   }
-  buf.set(a, bl); bl += a.length;
+  buf.set(a, bl); bl += a.length; rx += a.length;
   if (recording) recChunks.push(Float32Array.from(a));
 }
 function consume(n){ buf.copyWithin(0, n, bl); bl -= n; }
@@ -474,9 +476,20 @@ function tick(){
     } else if (mode==='file' && mediaEl && mediaEnded && bl < S.fft){ stop('Finished '+fileName); }
     let n = 0;
     while (running && bl >= S.fft && n < 4){ processFrame(); consume(S.hop); n++; }
-    if (bl > S.fft + S.hop*4) consume(bl - S.fft);
+    if (bl > S.fft + S.hop*2) consume(bl - S.fft);
   }
   drawSpectrum(); drawGram();
+  const now = performance.now();
+  if (now - diagT > 500){
+    diagT = now;
+    let t = 'mode: '+mode+' | ';
+    if (actx){
+      t += 'ctx: '+actx.state+' | '+actx.sampleRate+' Hz | out latency: '+(actx.outputLatency!==undefined ? (actx.outputLatency*1000).toFixed(0)+' ms' : 'n/a')+' | base: '+((actx.baseLatency||0)*1000).toFixed(0)+' ms';
+      t += ' | backlog: '+(bl/sr*1000).toFixed(0)+' ms | samples in: '+rx+' | session: '+((navigator.audioSession&&navigator.audioSession.type)||'n/a');
+      if (stream){ const tr = stream.getAudioTracks()[0]; if (tr){ const st = tr.getSettings(); t += ' | mic: '+(tr.label||'?')+' @ '+(st.sampleRate||'?')+' Hz'; } }
+    } else t += 'audio not started';
+    $('diag').textContent = t;
+  }
 }
 
 /* ---------- drawing ---------- */
