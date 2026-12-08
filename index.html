@@ -431,7 +431,9 @@ async function startInner(){
     } else {
       status('Decoding '+fileName+'\u2026');
       let ab = null;
-      try{
+      /* iOS decodes m4a/mp3 slowly through Web Audio: stream those instead, decode only WAV */
+      const fastPath = IS_IOS && !(/wav/i.test(fileType) || /\.wav$/i.test(fileName));
+      if (!fastPath) try{
         ab = await new Promise((res,rej)=>{
           const p = actx.decodeAudioData(fileBuf.slice(0), res, rej);
           if (p && p.catch) p.catch(rej);
