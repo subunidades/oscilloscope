@@ -92,8 +92,8 @@ footer{
   <button id="btnStart" class="primary" type="button">Start</button>
   <button id="btnPause" type="button" disabled>Pause</button>
   <span class="spacer"></span>
-  <label style="display:flex;gap:6px;align-items:center;color:var(--muted)" id="speakerWrap" hidden>
-    <input type="checkbox" id="speakers" checked> Play through speakers
+  <label style="display:flex;gap:6px;align-items:center;color:var(--muted)" id="speakerWrap">
+    <input type="checkbox" id="speakers" checked> Hear audio (use headphones for mic)
   </label>
   <button id="btnRecord" class="rec" type="button" aria-pressed="false">Record</button>
   <button id="btnSnap" type="button">Snapshot</button>
@@ -393,6 +393,8 @@ async function start(){
       srcNode = actx.createMediaStreamSource(stream);
       node = await makeTap();
       srcNode.connect(node);
+      outGain = actx.createGain(); outGain.gain.value = $('speakers').checked ? 1 : 0;
+      srcNode.connect(outGain); outGain.connect(actx.destination);
       status('Listening to microphone at '+sr+' Hz ('+tapKind+')');
     } else {
       status('Decoding '+fileName+'\u2026');
@@ -604,7 +606,7 @@ function updateButtons(){
 document.querySelectorAll('input[name=mode]').forEach(r=>r.addEventListener('change',()=>{
   mode = r.value;
   const f = mode==='file';
-  $('btnChoose').hidden = !f; $('fileName').hidden = !f; $('speakerWrap').hidden = !f;
+  $('btnChoose').hidden = !f; $('fileName').hidden = !f;
 }));
 $('btnStart').onclick = () => running ? stop() : start();
 $('btnPause').onclick = togglePause;
