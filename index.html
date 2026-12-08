@@ -353,6 +353,8 @@ async function makeTap(){
       try{ await actx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
       const n = new AudioWorkletNode(actx,'tap',{channelCount:1,channelCountMode:'explicit'});
       n.port.onmessage = e => onBlock(e.data);
+      const mute = actx.createGain(); mute.gain.value = 0;
+      n.connect(mute); mute.connect(actx.destination);
       tapKind = 'AudioWorklet'; return n;
     }catch(e){ console.warn('AudioWorklet failed, falling back to ScriptProcessor', e); }
   }
@@ -392,6 +394,8 @@ async function start(){
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
         throw new Error('Microphone access needs a secure context (https or localhost).');
       stream = await getMic();
+      if (actx.state !== 'running') await actx.resume();
+      sr = actx.sampleRate; resetAnalysis();
       srcNode = actx.createMediaStreamSource(stream);
       node = await makeTap();
       srcNode.connect(node);
